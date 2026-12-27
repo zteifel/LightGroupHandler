@@ -1,3 +1,40 @@
 # LightGroupHandler — Calibrated Light Groups
 
-A development-preview Home Assistant custom integration for calibrated, active-light-only group dimming. Installation files are being prepared; do not install until the full integration is present.
+**v0.1.0 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+
+## Installation
+
+1. Back up your Home Assistant configuration.
+2. In Home Assistant 2026.11 or newer, open **Settings → Marketplace → Add from link**. Paste `https://github.com/zteifel/LightGroupHandler`, choose Integration if asked, add and install.
+3. On older versions with HACS, open HACS → Custom repositories, add the same URL with category Integration, and download.
+4. Restart Home Assistant, then go to **Settings → Devices & services → Add integration → Calibrated Light Groups**.
+5. Sign in as an administrator and open **Calibrated Lights** in the sidebar. If the sidebar is stale, reload the browser or Companion app.
+
+## Create and calibrate a group
+
+- Select Create light group, give it a name, and choose individual dimmable lights or import the members of an existing light group. Existing groups and scenes are not modified.
+- Choose between 2 and 12 calibration points. Five points (1, 25, 50, 75, 100%) are provided by default. Change their positions to concentrate precision at lower brightness. Added points use the existing interpolation curve; removed points require confirmation.
+- Start live editing. This captures the physical lights' current state for restoration. Calibration can turn lights on; sliders send commands on release.
+- Load a calibration point, adjust each lamp until the room looks balanced, and optionally capture current brightness. Repeat at each point.
+- Use Test dimming to preview the interpolated result. The active-only preview uses the lights that were on at session start.
+- Save group to store the curves and request restoration of the original light state. On inactivity the server attempts restoration after 15 minutes. A restart during calibration can prevent restoration.
+
+## Dashboard
+
+Each saved group creates a standard light entity, such as `light.living_room_calibrated` (check the actual entity ID). For example:
+
+```yaml
+type: tile
+entity: light.living_room_calibrated
+features_position: inline
+features:
+  - type: light-brightness
+```
+
+Dimming targets only individual lights already on. Every light has its own piecewise-linear curve; levels outside the first/last point are clamped. A brightness command while all members are off is a no-op; explicit On restores the previously active members, or all eligible members if none are remembered. Explicit Off turns off the active members. Master level is the last requested level, not an inverse estimate from individual lights. Groups and curves are persisted locally. There are no external services.
+
+## Limitations and testing
+
+This is an experimental first release, not a production-validated integration. The original source package was checked with Python and JavaScript syntax tests, interpolation/targeting unit tests and a simulated browser workflow. Actual Home Assistant, Marketplace and physical lights have not been tested. Start with two or three lights. Calibration stores brightness only, not color temperature. External automations or manual commands may interfere with calibration or active-light targeting. Restoration is best-effort. The editor requires administrator access.
+
+If installation fails or a light does not respond, check Settings → System → Logs for messages from calibrated_light_groups and report the HA version, installation method and error at https://github.com/zteifel/LightGroupHandler/issues.

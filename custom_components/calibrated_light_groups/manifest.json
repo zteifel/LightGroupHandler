@@ -1,0 +1,19 @@
+{
+  "domain": "calibrated_light_groups",
+  "name": "Calibrated Light Groups",
+  "version": "0.1.0",
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
+    "light"
+  ],
+  "documentation": "https://github.com/zteifel/LightGroupHandler#readme",
+  "codeowners": [
+    "@zteifel"
+  ],
+  "iot_class": "local_push",
+  "integration_type": "helper",
+  "issue_tracker": "https://github.com/zteifel/LightGroupHandler/issues"
+}
