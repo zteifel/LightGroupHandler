@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.1.0 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.1.1 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -14,7 +14,7 @@
 
 - Select Create light group, give it a name, and choose individual dimmable lights or import the members of an existing light group. Existing groups and scenes are not modified.
 - Choose between 2 and 12 calibration points. Five points (1, 25, 50, 75, 100%) are provided by default. Change their positions to concentrate precision at lower brightness. Added points use the existing interpolation curve; removed points require confirmation.
-- Start live editing. This captures the physical lights' current state for restoration. Calibration can turn lights on; sliders send commands on release.
+- Start live editing. The selected calibration point is applied automatically. This captures the physical lights' current state for restoration. Calibration can turn lights on; sliders send throttled commands while dragging.
 - Load a calibration point, adjust each lamp until the room looks balanced, and optionally capture current brightness. Repeat at each point.
 - Use Test dimming to preview the interpolated result. The active-only preview uses the lights that were on at session start.
 - Save group to store the curves and request restoration of the original light state. On inactivity the server attempts restoration after 15 minutes. A restart during calibration can prevent restoration.

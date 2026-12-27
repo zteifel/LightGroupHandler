@@ -158,9 +158,13 @@ class Manager:
             if op == "start":
                 if self.session:
                     raise ValueError("A live session is already running. End it or wait for timeout.")
-                group = validate_group(payload.get("group", {}))
-                if any(not self.eligible(m) for m in group["members"]):
-                    raise ValueError("All calibration lights must be available and dimmable")
+                draft = dict(payload.get("group", {}))
+                if not str(draft.get("name") or "").strip():
+                    draft["name"] = "Unsaved calibration"
+                group = validate_group(draft)
+                invalid = [m for m in group["members"] if not self.eligible(m)]
+                if invalid:
+                    raise ValueError("Unavailable or not dimmable: " + ", ".join(invalid))
                 states = [self.hass.states.get(m) for m in group["members"]]
                 s = self.session = {"token":uuid4().hex, "user":user, "members":group["members"], "snapshot":states}
                 self.reset_timer(s)
@@ -176,10 +180,13 @@ class Manager:
                 member, value = payload.get("member"), payload.get("value")
                 if member not in s["members"] or type(value) is not int or not 1 <= value <= 100 or not self.eligible(member):
                     raise ValueError("Invalid light or brightness")
-                await self.hass.services.async_call("light", "turn_on", {"entity_id":member,"brightness_pct":value}, blocking=True, context=context)
+                await self.hass.services.async_call("light", "turn_on", {"brightness_pct":value}, target={"entity_id":member}, blocking=True, context=context)
                 return {}
             if op == "preview":
-                group = validate_group(payload.get("group", {}))
+                draft = dict(payload.get("group", {}))
+                if not str(draft.get("name") or "").strip():
+                    draft["name"] = "Unsaved calibration"
+                group = validate_group(draft)
                 if group["members"] != s["members"]:
                     raise ValueError("Membership changed; end and restart live editing")
                 level = payload.get("level")
@@ -209,8 +216,8 @@ class Manager:
                 return {"values":values,"missing":missing}
             raise ValueError("Unknown operation")
 
+@websocket_api.websocket_command({"type": f"{DOMAIN}/command", schema.Required("op"): str, schema.Optional("payload", default={}): dict})
 @websocket_api.require_admin
-@websocket_api.websocket_command({schema.Required("type"): f"{DOMAIN}/command", schema.Required("op"): str, schema.Optional("payload", default={}): dict})
 @websocket_api.async_response
 async def ws_command(hass, connection, msg):
     manager = hass.data.get(DOMAIN)
