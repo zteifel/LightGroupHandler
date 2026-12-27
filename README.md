@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.3.0 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.3.1 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -19,7 +19,7 @@
 - Use Test dimming to preview the interpolated result. The active-only preview uses the lights that were on at session start.
 - Save group to store the curves and request restoration of the original light state. On inactivity the server attempts restoration after 15 minutes. A restart during calibration can prevent restoration.
 
-## Zero brightness, color and white temperature (0.3.0)
+## Zero brightness, color and white temperature (0.3.x)
 
 Each individual light or child group can now have an output of 0% at any master calibration point. Zero turns the light off. A positive interpolation output is at least 1%. Lights already on that are turned off by the curve are remembered in memory, so raising the master can restore them. Lights independently off before dimming stay off. Explicit group Off clears that group's temporarily suppressed lights. If every active light is suppressed, the virtual group remains logically on so its slider still works. A restart clears temporary suppression; an off command to an already-off physical light cannot reliably be distinguished from its existing off state. Overlapping separately controlled groups share this temporary state.
 
@@ -52,3 +52,6 @@ Dimming targets only individual lights already on. Every light has its own piece
 This is an experimental development release, not a production-validated integration. The original source package was checked with Python and JavaScript syntax tests, interpolation/targeting unit tests and a simulated browser workflow. Actual Home Assistant, Marketplace and physical lights have not been tested. Start with two or three lights. Color and white temperature support depends on the physical light's reported capabilities. External automations or manual commands may interfere with calibration or active-light targeting. Restoration is best-effort. The editor requires administrator access.
 
 If installation fails or a light does not respond, check Settings → System → Logs for messages from calibrated_light_groups and report the HA version, installation method and error at https://github.com/zteifel/LightGroupHandler/issues.
+
+### Color controls missing?
+In v0.3.1, the sidebar header shows UI v0.3.1 and the group list shows the backend version. Open a room containing physical lights (not only child groups), choose Edit and scroll to Live calibration. Color and Kelvin controls are always displayed for physical lights, and unsupported controls are disabled with the device's reported modes listed. Changing the picker or Kelvin activates that mode. Set brightness above zero to see live color changes. If the editor version is old, redownload the integration from the main branch, restart Home Assistant and reload the Companion app frontend. If both versions are correct but a compatible control is disabled, inspect the physical light's supported_color_modes in Developer Tools → States.

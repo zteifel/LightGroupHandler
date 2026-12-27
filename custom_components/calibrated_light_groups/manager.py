@@ -224,7 +224,7 @@ class Manager:
     async def dispatch(self, op, payload, user, context):
         async with self.lock:
             if op == "list":
-                return {"groups":self.list_groups(), "live_busy":self.session is not None}
+                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.1"}
             if op == "save":
                 return await self.save(payload)
             if op == "delete":
@@ -264,6 +264,8 @@ class Manager:
                         await self.hass.services.async_call("light", "turn_off", {"entity_id":member}, blocking=True, context=context)
                     else:
                         data = color_args(self.hass.states.get(member), color)
+                        if color and not data:
+                            raise ValueError(f"{member} does not report support for this color mode")
                         await self.hass.services.async_call("light", "turn_on", {"entity_id":member, "brightness_pct":value, **data}, blocking=True, context=context)
                 else:
                     child = self.groups[gid]
