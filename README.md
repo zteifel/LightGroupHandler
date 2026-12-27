@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.1.1 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.2.0 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -19,6 +19,14 @@
 - Use Test dimming to preview the interpolated result. The active-only preview uses the lights that were on at session start.
 - Save group to store the curves and request restoration of the original light state. On inactivity the server attempts restoration after 15 minutes. A restart during calibration can prevent restoration.
 
+## Nested groups (new in 0.2.0)
+
+Create and save room groups first. Then create a new group such as Upstairs and select Movie room, Office and Bedroom from the group member list. Child group names have a (group) suffix. You can combine physical lights and calibrated groups, and nest more than two levels. Child membership changes are picked up automatically. Existing v0.1.x groups require no migration.
+
+New child curves default to the parent calibration point percentages (identity/pass-through). Keep them unchanged to pass the parent brightness through, or live-calibrate each child master level independently. The final physical brightness is obtained by composing each level of interpolation. Only physical lights currently on are targeted by normal dimming, so inactive rooms remain off. Live calibration may turn lights on; original physical states and descendant master levels are restored on exit, best effort.
+
+Circular references and overlapping physical lights within a hierarchy are rejected, including when a child is subsequently edited. Remove references in parents before deleting a child. A parent uses stable group IDs even if a child's entity is renamed. The group editor shows direct child names; use Edit to change the hierarchy.
+
 ## Dashboard
 
 Each saved group creates a standard light entity, such as `light.living_room_calibrated` (check the actual entity ID). For example:
@@ -35,6 +43,6 @@ Dimming targets only individual lights already on. Every light has its own piece
 
 ## Limitations and testing
 
-This is an experimental first release, not a production-validated integration. The original source package was checked with Python and JavaScript syntax tests, interpolation/targeting unit tests and a simulated browser workflow. Actual Home Assistant, Marketplace and physical lights have not been tested. Start with two or three lights. Calibration stores brightness only, not color temperature. External automations or manual commands may interfere with calibration or active-light targeting. Restoration is best-effort. The editor requires administrator access.
+This is an experimental development release, not a production-validated integration. The original source package was checked with Python and JavaScript syntax tests, interpolation/targeting unit tests and a simulated browser workflow. Actual Home Assistant, Marketplace and physical lights have not been tested. Start with two or three lights. Calibration stores brightness only, not color temperature. External automations or manual commands may interfere with calibration or active-light targeting. Restoration is best-effort. The editor requires administrator access.
 
 If installation fails or a light does not respond, check Settings → System → Logs for messages from calibrated_light_groups and report the HA version, installation method and error at https://github.com/zteifel/LightGroupHandler/issues.

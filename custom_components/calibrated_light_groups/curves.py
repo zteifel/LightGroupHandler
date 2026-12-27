@@ -32,9 +32,9 @@ def validate_group(raw):
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
         raise ValueError("Enter a group name (1–100 characters)")
     if not isinstance(members, list) or not 1 <= len(members) <= 100:
-        raise ValueError("Select 1–100 dimmable lights")
-    if any(not isinstance(m, str) or not re.fullmatch(r"light\.[a-z0-9_]+", m) for m in members) or len(set(members)) != len(members):
-        raise ValueError("Invalid or duplicated light entity")
+        raise ValueError("Select 1–100 dimmable lights or calibrated groups")
+    if any(not isinstance(m, str) or not re.fullmatch(r"(?:light\.[a-z0-9_]+|group:[a-f0-9]{32})", m) for m in members) or len(set(members)) != len(members):
+        raise ValueError("Invalid or duplicated member")
     if not isinstance(points, list) or not 2 <= len(points) <= 12 or any(type(p) is not int or not 1 <= p <= 100 for p in points) or points != sorted(set(points)):
         raise ValueError("Use 2–12 unique, ascending points from 1 to 100")
     if not isinstance(curves, dict) or set(curves) != set(members):

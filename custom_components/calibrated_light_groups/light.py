@@ -33,12 +33,16 @@ class CalibratedLight(LightEntity, RestoreEntity):
         return self.manager.groups.get(self.gid, {"members":[]})
 
     @property
+    def leaves(self):
+        return self.manager.leaves(self.group)
+
+    @property
     def is_on(self):
-        return bool(self.manager.on_members(self.group["members"]))
+        return bool(self.manager.on_members(self.leaves))
 
     @property
     def available(self):
-        return any(self.manager.eligible(m) for m in self.group["members"])
+        return any(self.manager.eligible(m) for m in self.leaves)
 
     @property
     def brightness(self):
@@ -46,14 +50,14 @@ class CalibratedLight(LightEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"master_level":self.level, "entity_id": self.group["members"], "remembered_lights": self.remembered}
+        return {"master_level":self.level, "entity_id": self.leaves, "group_members": self.group["members"], "remembered_lights": self.remembered}
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         old = await self.async_get_last_state()
         if old:
             self.level = max(1, min(100, int(old.attributes.get("master_level", 50))))
-            self.remembered = [m for m in old.attributes.get("remembered_lights", []) if m in self.group["members"]]
+            self.remembered = [m for m in old.attributes.get("remembered_lights", []) if m in self.leaves]
         self.refresh_config()
 
     @callback
@@ -62,7 +66,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
         if self.unlisten:
             self.unlisten()
         if self.hass and self.entity_id:
-            self.unlisten = async_track_state_change_event(self.hass, self.group["members"], self.changed)
+            self.unlisten = async_track_state_change_event(self.hass, self.leaves, self.changed)
             self.async_write_ha_state()
 
     @callback
@@ -77,8 +81,8 @@ class CalibratedLight(LightEntity, RestoreEntity):
     async def async_turn_on(self, **kwargs):
         async with self.manager.lock:
             group = self.group
-            self.manager.guard(group["members"])
-            active = self.manager.on_members(group["members"])
+            self.manager.guard(self.leaves)
+            active = self.manager.on_members(self.leaves)
             if ATTR_BRIGHTNESS in kwargs:
                 value = kwargs[ATTR_BRIGHTNESS]
                 if value == 0:
@@ -91,7 +95,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
                 await self.manager.apply(group, level, context=self._context)
                 self.level = level
             elif not active:
-                available = [m for m in group["members"] if self.manager.eligible(m)]
+                available = [m for m in self.leaves if self.manager.eligible(m)]
                 wanted = [m for m in self.remembered if m in available] or available
                 await self.manager.apply(group, self.level, active_only=False, members=wanted, context=self._context)
             self.async_write_ha_state()
@@ -99,10 +103,23 @@ class CalibratedLight(LightEntity, RestoreEntity):
     async def _off(self, active):
         if active:
             self.remembered = active.copy()
+            # Preserve the active subset for each descendant as well.
+            from .hierarchy import resolve
+            plan = resolve(self.group, self.manager.groups)
+            child_active = {}
+            for m in active:
+                for gid, _ in plan[m][1]:
+                    child_active.setdefault(gid, []).append(m)
+            for gid, members in child_active.items():
+                entity = self.manager.entities.get(gid)
+                if entity:
+                    entity.remembered = members
+                    if entity.hass and entity.entity_id:
+                        entity.async_write_ha_state()
             await self.hass.services.async_call("light", "turn_off", {"entity_id":active}, blocking=True, context=self._context)
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs):
         async with self.manager.lock:
-            self.manager.guard(self.group["members"])
-            await self._off(self.manager.on_members(self.group["members"]))
+            self.manager.guard(self.leaves)
+            await self._off(self.manager.on_members(self.leaves))
