@@ -38,7 +38,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
 
     @property
     def is_on(self):
-        return bool(self.manager.on_members(self.leaves))
+        return bool(self.manager.active_members(self.leaves))
 
     @property
     def available(self):
@@ -70,7 +70,8 @@ class CalibratedLight(LightEntity, RestoreEntity):
             self.async_write_ha_state()
 
     @callback
-    def changed(self, _event):
+    def changed(self, event):
+        self.manager.observe(event)
         self.async_write_ha_state()
 
     async def async_will_remove_from_hass(self):
@@ -82,7 +83,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
         async with self.manager.lock:
             group = self.group
             self.manager.guard(self.leaves)
-            active = self.manager.on_members(self.leaves)
+            active = self.manager.active_members(self.leaves)
             if ATTR_BRIGHTNESS in kwargs:
                 value = kwargs[ATTR_BRIGHTNESS]
                 if value == 0:
@@ -92,12 +93,12 @@ class CalibratedLight(LightEntity, RestoreEntity):
                 if not active:
                     return  # A dimming command must never wake inactive lights.
                 level = max(1, min(100, round(value*100/255)))
-                await self.manager.apply(group, level, context=self._context)
+                await self.manager.apply(group, level, context=self._context, track=True)
                 self.level = level
             elif not active:
                 available = [m for m in self.leaves if self.manager.eligible(m)]
                 wanted = [m for m in self.remembered if m in available] or available
-                await self.manager.apply(group, self.level, active_only=False, members=wanted, context=self._context)
+                await self.manager.apply(group, max(1, self.level), active_only=False, members=wanted, context=self._context, track=True)
             self.async_write_ha_state()
 
     async def _off(self, active):
@@ -116,10 +117,13 @@ class CalibratedLight(LightEntity, RestoreEntity):
                     entity.remembered = members
                     if entity.hass and entity.entity_id:
                         entity.async_write_ha_state()
-            await self.hass.services.async_call("light", "turn_off", {"entity_id":active}, blocking=True, context=self._context)
-        self.async_write_ha_state()
+            physically_on = self.manager.on_members(active)
+            if physically_on:
+                await self.hass.services.async_call("light", "turn_off", {"entity_id":physically_on}, blocking=True, context=self._context)
+        self.manager.parked.difference_update(self.leaves)
+        self.manager.notify()
 
     async def async_turn_off(self, **kwargs):
         async with self.manager.lock:
             self.manager.guard(self.leaves)
-            await self._off(self.manager.on_members(self.leaves))
+            await self._off(self.manager.active_members(self.leaves))

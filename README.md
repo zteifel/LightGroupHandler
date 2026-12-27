@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.2.0 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.3.0 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -19,11 +19,17 @@
 - Use Test dimming to preview the interpolated result. The active-only preview uses the lights that were on at session start.
 - Save group to store the curves and request restoration of the original light state. On inactivity the server attempts restoration after 15 minutes. A restart during calibration can prevent restoration.
 
+## Zero brightness, color and white temperature (0.3.0)
+
+Each individual light or child group can now have an output of 0% at any master calibration point. Zero turns the light off. A positive interpolation output is at least 1%. Lights already on that are turned off by the curve are remembered in memory, so raising the master can restore them. Lights independently off before dimming stay off. Explicit group Off clears that group's temporarily suppressed lights. If every active light is suppressed, the virtual group remains logically on so its slider still works. A restart clears temporary suppression; an off command to an already-off physical light cannot reliably be distinguished from its existing off state. Overlapping separately controlled groups share this temporary state.
+
+For each physical light, choose Unchanged, Color (hue/saturation via a color picker), or White temperature (Kelvin), according to its reported capabilities. Capture stores brightness including zero for off lights and color for lights that are on. Off lights retain their existing color calibration. Temperature is interpolated in Kelvin; hue follows the shorter arc, and saturation is interpolated linearly. Between different color modes (including Unchanged), the closest calibration point's mode is used, not a cross-mode blend. Color and brightness are sent together; temperature is limited to the supported device range. Child groups apply their own per-light color profiles when their master level changes. Existing groups without color data remain brightness-only.
+
 ## Nested groups (new in 0.2.0)
 
 Create and save room groups first. Then create a new group such as Upstairs and select Movie room, Office and Bedroom from the group member list. Child group names have a (group) suffix. You can combine physical lights and calibrated groups, and nest more than two levels. Child membership changes are picked up automatically. Existing v0.1.x groups require no migration.
 
-New child curves default to the parent calibration point percentages (identity/pass-through). Keep them unchanged to pass the parent brightness through, or live-calibrate each child master level independently. The final physical brightness is obtained by composing each level of interpolation. Only physical lights currently on are targeted by normal dimming, so inactive rooms remain off. Live calibration may turn lights on; original physical states and descendant master levels are restored on exit, best effort.
+New child curves default to the parent calibration point percentages (identity/pass-through). Keep them unchanged to pass the parent brightness through, or live-calibrate each child master level independently. The final physical brightness is obtained by composing each level of interpolation. Only active physical lights (including temporarily suppressed lights) are targeted by normal dimming, so independently inactive rooms remain off. Live calibration may turn lights on; original physical states and descendant master levels are restored on exit, best effort.
 
 Circular references and overlapping physical lights within a hierarchy are rejected, including when a child is subsequently edited. Remove references in parents before deleting a child. A parent uses stable group IDs even if a child's entity is renamed. The group editor shows direct child names; use Edit to change the hierarchy.
 
@@ -39,10 +45,10 @@ features:
   - type: light-brightness
 ```
 
-Dimming targets only individual lights already on. Every light has its own piecewise-linear curve; levels outside the first/last point are clamped. A brightness command while all members are off is a no-op; explicit On restores the previously active members, or all eligible members if none are remembered. Explicit Off turns off the active members. Master level is the last requested level, not an inverse estimate from individual lights. Groups and curves are persisted locally. There are no external services.
+Dimming targets only individual lights already on. Every light has its own piecewise-linear curve; levels outside the first/last point are clamped. A brightness command while all members are independently off is a no-op; explicit On restores the previously active members, or all eligible members if none are remembered. Explicit Off turns off the active members. Master level is the last requested level, not an inverse estimate from individual lights. Groups and curves are persisted locally. There are no external services.
 
 ## Limitations and testing
 
-This is an experimental development release, not a production-validated integration. The original source package was checked with Python and JavaScript syntax tests, interpolation/targeting unit tests and a simulated browser workflow. Actual Home Assistant, Marketplace and physical lights have not been tested. Start with two or three lights. Calibration stores brightness only, not color temperature. External automations or manual commands may interfere with calibration or active-light targeting. Restoration is best-effort. The editor requires administrator access.
+This is an experimental development release, not a production-validated integration. The original source package was checked with Python and JavaScript syntax tests, interpolation/targeting unit tests and a simulated browser workflow. Actual Home Assistant, Marketplace and physical lights have not been tested. Start with two or three lights. Color and white temperature support depends on the physical light's reported capabilities. External automations or manual commands may interfere with calibration or active-light targeting. Restoration is best-effort. The editor requires administrator access.
 
 If installation fails or a light does not respond, check Settings → System → Logs for messages from calibrated_light_groups and report the HA version, installation method and error at https://github.com/zteifel/LightGroupHandler/issues.

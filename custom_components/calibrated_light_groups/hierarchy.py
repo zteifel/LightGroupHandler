@@ -16,7 +16,7 @@ def resolve(group, groups, level=50, ancestors=()):
     """
     result = {}
     for member in group["members"]:
-        value = percent(interpolate(group["points"], group["curves"][member], level))
+        value = 0 if level <= 0 else percent(interpolate(group["points"], group["curves"][member], level))
         gid = child_id(member)
         if gid is None:
             nested = {member: (value, [])}

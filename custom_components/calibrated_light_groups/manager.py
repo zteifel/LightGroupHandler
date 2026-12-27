@@ -13,6 +13,7 @@ import voluptuous as schema
 from .const import DOMAIN
 from .curves import percent, validate_group
 from .hierarchy import child_id, resolve, validate_hierarchy
+from .color import color_args, capture_color, colors_for_plan, validate_color
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,6 +26,7 @@ class Manager:
         self.add_entities = None
         self.session = None
         self.lock = asyncio.Lock()
+        self.parked = set()  # Temporarily off because a calibration curve reached zero.
 
     async def load(self):
         data = await self.store.async_load() or {}
@@ -105,35 +107,63 @@ class Manager:
     def on_members(self, members):
         return [m for m in members if (s := self.hass.states.get(m)) and s.state == "on" and self.eligible(m)]
 
-    async def apply(self, group, level, *, active_only=True, members=None, context=None):
-        plan = resolve(group, self.groups, level)
-        return await self.send_plan(plan, active_only=active_only, members=members, context=context)
+    def active_members(self, members):
+        return [m for m in members if self.eligible(m) and (m in self.parked or m in self.on_members([m]))]
 
-    async def send_plan(self, plan, *, active_only=True, members=None, context=None):
+    def observe(self, event):
+        member = event.data.get("entity_id")
+        old, new = event.data.get("old_state"), event.data.get("new_state")
+        if self.session and member in self.session["members"]:
+            return
+        if new and new.state == "on" and (not old or old.state != "on"):
+            self.parked.discard(member)
+
+    def notify(self):
+        for entity in self.entities.values():
+            if entity.hass and entity.entity_id:
+                entity.async_write_ha_state()
+
+    async def apply(self, group, level, *, active_only=True, members=None, context=None, track=False):
+        plan = resolve(group, self.groups, level)
+        colors = colors_for_plan(group, self.groups, level, plan)
+        return await self.send_plan(plan, active_only=active_only, members=members, context=context, colors=colors, track=track)
+
+    async def send_plan(self, plan, *, active_only=True, members=None, context=None, colors=None, track=False):
         allowed = set(members) if members is not None else set(plan)
         targets = {}
+        active = self.active_members if track else self.on_members
         for m, (value, _chain) in plan.items():
-            if m not in allowed or not self.eligible(m) or (active_only and m not in self.on_members([m])):
+            if m not in allowed or not self.eligible(m) or (active_only and m not in active([m])):
                 continue
-            targets.setdefault(value, []).append(m)
+            data = color_args(self.hass.states.get(m), (colors or {}).get(m)) if value else {}
+            targets.setdefault((value, tuple(data.items())), []).append(m)
 
-        async def send(value, ids):
+        async def send(key, ids):
+            value, attrs = key
             if active_only:
-                ids = self.on_members(ids)
-            if ids:
-                await self.hass.services.async_call("light", "turn_on", {"entity_id":ids, "brightness_pct":value}, blocking=True, context=context)
+                ids = active(ids)
+            if not ids:
+                return []
+            if value == 0:
+                physically_on = self.on_members(ids)
+                if physically_on:
+                    await self.hass.services.async_call("light", "turn_off", {"entity_id":physically_on}, blocking=True, context=context)
+                if track:
+                    self.parked.update(ids)
+            else:
+                await self.hass.services.async_call("light", "turn_on", {"entity_id":ids, "brightness_pct":value, **dict(attrs)}, blocking=True, context=context)
+                if track:
+                    self.parked.difference_update(ids)
             return ids
 
-        results = await asyncio.gather(*(send(v, ids) for v, ids in targets.items()), return_exceptions=True)
+        results = await asyncio.gather(*(send(k, ids) for k, ids in targets.items()), return_exceptions=True)
         sent = [m for result in results if isinstance(result, list) for m in result]
-        # Reflect the command on child master dimmers, without re-entering the lock.
         for m in sent:
             for gid, value in plan[m][1]:
                 entity = self.entities.get(gid)
                 if entity:
                     entity.level = value
-                    if entity.hass and entity.entity_id:
-                        entity.async_write_ha_state()
+        self.notify()
         errors = [str(x) for x in results if isinstance(x, Exception)]
         if errors:
             raise HomeAssistantError("Some light commands failed: " + "; ".join(errors))
@@ -168,17 +198,24 @@ class Manager:
             return
         if s.get("timer"):
             s["timer"]()
-        self.session = None
         if restore:
             try:
                 await async_reproduce_state(self.hass, s["snapshot"], context=context)
             finally:
+                self.parked.difference_update(s["members"])
+                self.parked.update(s.get("parked", []))
+                self.session = None
                 for gid, level in s.get("levels", {}).items():
                     entity = self.entities.get(gid)
                     if entity:
                         entity.level = level
                         if entity.hass and entity.entity_id:
                             entity.async_write_ha_state()
+
+        else:
+            self.session = None
+            self.parked.difference_update(s["members"])
+        self.notify()
 
     async def close(self):
         async with self.lock:
@@ -206,7 +243,7 @@ class Manager:
                     raise ValueError("Unavailable or not dimmable: " + ", ".join(invalid))
                 states = [self.hass.states.get(m) for m in plan]
                 levels = {child: self.entities[child].level for _, chain in plan.values() for child, _ in chain if child in self.entities}
-                s = self.session = {"token":uuid4().hex, "user":user, "members":list(plan), "direct":group["members"], "snapshot":states, "levels":levels, "root":gid}
+                s = self.session = {"token":uuid4().hex, "user":user, "members":list(plan), "direct":group["members"], "snapshot":states, "levels":levels, "root":gid, "parked":list(self.parked.intersection(plan))}
                 self.reset_timer(s)
                 return {"token":s["token"]}
             if op == "recover":
@@ -218,14 +255,22 @@ class Manager:
                 await self.end_session(payload.get("restore", True) is not False, context); return {}
             if op == "adjust":
                 member, value = payload.get("member"), payload.get("value")
-                if member not in s["direct"] or type(value) is not int or not 1 <= value <= 100 or not self.eligible(member):
+                if member not in s["direct"] or type(value) is not int or not 0 <= value <= 100 or not self.eligible(member):
                     raise ValueError("Invalid member or brightness")
                 gid = child_id(member)
                 if gid is None:
-                    await self.hass.services.async_call("light", "turn_on", {"brightness_pct":value}, target={"entity_id":member}, blocking=True, context=context)
+                    color = validate_color(payload.get("color"))
+                    if value == 0:
+                        await self.hass.services.async_call("light", "turn_off", {"entity_id":member}, blocking=True, context=context)
+                    else:
+                        data = color_args(self.hass.states.get(member), color)
+                        await self.hass.services.async_call("light", "turn_on", {"entity_id":member, "brightness_pct":value, **data}, blocking=True, context=context)
                 else:
-                    plan = {m: (b, [(gid, value), *chain]) for m, (b, chain) in resolve(self.groups[gid], self.groups, value, (gid,)).items()}
-                    await self.send_plan(plan, active_only=False, context=context)
+                    child = self.groups[gid]
+                    leaf_plan = resolve(child, self.groups, value, (gid,))
+                    colors = colors_for_plan(child, self.groups, value, leaf_plan)
+                    plan = {m: (b, [(gid, value), *chain]) for m, (b, chain) in leaf_plan.items()}
+                    await self.send_plan(plan, active_only=False, context=context, colors=colors)
                 return {}
             if op == "preview":
                 draft = dict(payload.get("group", {}))
@@ -253,23 +298,30 @@ class Manager:
                 return {"count":count}
             if op == "capture":
                 values = {}
+                colors = {}
                 missing = []
                 for m in s["direct"]:
                     gid = child_id(m)
                     if gid is not None:
                         entity = self.entities.get(gid)
-                        if entity and self.on_members(self.member_leaves(m)):
-                            values[m] = entity.level
+                        if entity and all(self.eligible(x) for x in self.member_leaves(m)):
+                            values[m] = entity.level if self.on_members(self.member_leaves(m)) or entity.level == 0 else 0
                         else:
                             missing.append(m)
                         continue
                     st = self.hass.states.get(m)
+                    if st and st.state == "off":
+                        values[m] = 0
+                        continue
                     b = st.attributes.get("brightness") if st and st.state == "on" else None
                     if not isinstance(b, (int,float)) or b <= 0:
                         missing.append(m)
                     else:
                         values[m] = percent(b*100/255)
-                return {"values":values,"missing":missing}
+                        color = capture_color(st)
+                        if color is not None:
+                            colors[m] = color
+                return {"values":values,"colors":colors,"missing":missing}
             raise ValueError("Unknown operation")
 
 @websocket_api.websocket_command({"type": f"{DOMAIN}/command", schema.Required("op"): str, schema.Optional("payload", default={}): dict})

@@ -1,5 +1,6 @@
 """Pure calibration functions. All values use integer percentages."""
 import re
+from .color import validate_color
 
 
 def distribute(count):
@@ -21,7 +22,7 @@ def interpolate(points, values, level):
 
 
 def percent(value):
-    return max(1, min(100, int(value + .5)))
+    return 0 if value <= 0 else max(1, min(100, int(value + .5)))
 
 
 def validate_group(raw):
@@ -40,6 +41,14 @@ def validate_group(raw):
     if not isinstance(curves, dict) or set(curves) != set(members):
         raise ValueError("Each light needs a curve")
     for values in curves.values():
-        if not isinstance(values, list) or len(values) != len(points) or any(type(v) is not int or not 1 <= v <= 100 for v in values):
-            raise ValueError("Every calibration brightness must be 1–100%")
-    return {"name": name.strip(), "members": members.copy(), "points": points.copy(), "curves": {m: curves[m].copy() for m in members}}
+        if not isinstance(values, list) or len(values) != len(points) or any(type(v) is not int or not 0 <= v <= 100 for v in values):
+            raise ValueError("Every calibration brightness must be 0–100%")
+    raw_colors = raw.get("colors", {})
+    if not isinstance(raw_colors, dict):
+        raise ValueError("Invalid color profiles")
+    colors = {}
+    for member, values in raw_colors.items():
+        if member not in members or not member.startswith("light.") or not isinstance(values, list) or len(values) != len(points):
+            raise ValueError("Color profiles must match physical lights and calibration points")
+        colors[member] = [validate_color(v) for v in values]
+    return {"name": name.strip(), "members": members.copy(), "points": points.copy(), "curves": {m: curves[m].copy() for m in members}, "colors": colors}
