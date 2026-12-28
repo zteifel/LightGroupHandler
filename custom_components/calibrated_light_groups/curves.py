@@ -56,4 +56,7 @@ def validate_group(raw):
     active_only = raw.get("active_only", True)
     if type(active_only) is not bool:
         raise ValueError("Invalid dimming mode")
-    return {"name": name.strip(), "members": members.copy(), "points": points.copy(), "curves": {m: curves[m].copy() for m in members}, "colors": colors, "active_only": active_only}
+    restore_previous = raw.get("restore_previous", False)
+    if type(restore_previous) is not bool:
+        raise ValueError("Invalid power restore mode")
+    return {"name": name.strip(), "members": members.copy(), "points": points.copy(), "curves": {m: curves[m].copy() for m in members}, "colors": colors, "active_only": active_only, "restore_previous": restore_previous}

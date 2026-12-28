@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.3.3 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.3.4 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -61,3 +61,6 @@ New groups start at 1, 10, 25, 50 and 100%. Existing calibration positions are n
 
 ## 0.3.3: switch-based lights
 Light entities with Home Assistant's onoff color mode, including Switch as X / Show as light helpers, can now be members. Raw switch entities are intentionally not listed. Each calibration point has an On/Off checkbox instead of a dimmer; new switch-based members default to On at every point. Between an Off and an On point the output switches at the midpoint (rounded to the integer master range). Runtime, preview and live adjustment use plain light.turn_on/light.turn_off with no brightness or color arguments for these entities. Capture records On as 100% and Off as 0%. Active-only rules still apply: independently off lights remain off; lights turned off by calibration may return on as the master rises. Existing groups are unchanged.
+
+## 0.3.4: explicit group power control
+Explicit On now targets every available member at the current calibrated master level by default, even if the group is partly on. Zero calibration outputs remain off. Enable Restore previously active lights on group On in group settings to recover the former subset behavior. Only dim active lights still controls brightness commands independently. Explicit Off sends a separate off command to every available physical member and clears temporary suppression, even for an already-off group. The Dimming status panel now distinguishes On, Off and Dim operations. A brightness-bearing light.turn_on command is still treated as dimming, so a native card that combines power with brightness may follow the slider rule; use plain light.turn_on to explicitly power the group on. Existing calibration points and entity IDs are retained.

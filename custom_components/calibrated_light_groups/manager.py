@@ -124,10 +124,10 @@ class Manager:
             if entity.hass and entity.entity_id:
                 entity.async_write_ha_state()
 
-    async def apply(self, group, level, *, active_only=True, members=None, context=None, track=False, group_id=None):
+    async def apply(self, group, level, *, active_only=True, members=None, context=None, track=False, group_id=None, operation="Dim"):
         plan = resolve(group, self.groups, level)
         colors = colors_for_plan(group, self.groups, level, plan)
-        report = {"master":level, "active_only":active_only, "lights":[]}
+        report = {"master":level, "active_only":active_only, "operation":operation, "lights":[]}
         try:
             return await self.send_plan(plan, active_only=active_only, members=members, context=context, colors=colors, track=track, report=report)
         finally:
@@ -204,6 +204,36 @@ class Manager:
             raise HomeAssistantError("Some light commands failed: " + "; ".join(errors))
         return len(sent)
 
+    async def power_off(self, members, group_id, level, context=None):
+        """Explicit Off addresses every eligible leaf, regardless of remembered subset."""
+        rows = []
+        errors = []
+        try:
+            for member in members:
+                state = self.hass.states.get(member)
+                row = {"entity_id":member, "state":state.state if state else "missing",
+                       "target":0, "onoff":is_onoff(state), "status":""}
+                rows.append(row)
+                if not self.eligible(member):
+                    row["status"] = "Skipped: unavailable or unsupported"
+                    # Explicit Off cancels suppression even for unavailable members.
+                    self.parked.discard(member)
+                    continue
+                try:
+                    await self.hass.services.async_call("light", "turn_off", {}, target={"entity_id":member}, blocking=True, context=context)
+                    row["status"] = "Off command sent"
+                except Exception as exc:
+                    row["status"] = "Error: " + str(exc)
+                    errors.append(f"{member}: {exc}")
+                    _LOGGER.warning("Group off failed for %s: %s", member, exc)
+                finally:
+                    self.parked.discard(member)
+        finally:
+            self.last_dimming[group_id] = {"master":level, "active_only":False, "operation":"Off (all members)", "lights":rows}
+            self.notify()
+        if errors:
+            raise HomeAssistantError("Some off commands failed: " + "; ".join(errors))
+
     def guard(self, members):
         if self.session and set(members).intersection(self.session["members"]):
             raise HomeAssistantError("These lights are in a live calibration session")
@@ -259,7 +289,7 @@ class Manager:
     async def dispatch(self, op, payload, user, context):
         async with self.lock:
             if op == "list":
-                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.3"}
+                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.4"}
             if op == "diagnostics":
                 gid = payload.get("id")
                 if gid not in self.groups:

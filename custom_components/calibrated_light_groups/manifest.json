@@ -1,7 +1,7 @@
 {
   "domain": "calibrated_light_groups",
   "name": "Calibrated Light Groups",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "config_flow": true,
   "dependencies": [
     "frontend",

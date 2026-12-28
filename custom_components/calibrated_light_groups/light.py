@@ -5,6 +5,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from .const import DOMAIN
+from .power import on_targets
 
 async def async_setup_entry(hass, entry, async_add_entities):
     manager = hass.data[DOMAIN]
@@ -87,18 +88,20 @@ class CalibratedLight(LightEntity, RestoreEntity):
             if ATTR_BRIGHTNESS in kwargs:
                 value = kwargs[ATTR_BRIGHTNESS]
                 if value == 0:
-                    if active:
-                        await self._off(active)
+                    await self._off(active)
                     return
                 active_only = group.get("active_only", True)
                 level = max(1, min(100, round(value*100/255)))
                 self.level = level
                 # Even an empty active set gets a diagnostic report.
                 await self.manager.apply(group, level, active_only=active_only, context=self._context, track=True, group_id=self.gid)
-            elif not active:
+            else:
                 available = [m for m in self.leaves if self.manager.eligible(m)]
-                wanted = [m for m in self.remembered if m in available] or available
-                await self.manager.apply(group, max(1, self.level), active_only=False, members=wanted, context=self._context, track=True, group_id=self.gid)
+                restore = group.get("restore_previous", False)
+                wanted = on_targets(available, self.remembered, active, restore)
+                level = max(1, self.level)
+                self.level = level
+                await self.manager.apply(group, level, active_only=False, members=wanted, context=self._context, track=True, group_id=self.gid, operation="On (restore subset)" if restore else "On (all members)")
             self.async_write_ha_state()
 
     async def _off(self, active):
@@ -117,11 +120,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
                     entity.remembered = members
                     if entity.hass and entity.entity_id:
                         entity.async_write_ha_state()
-            physically_on = self.manager.on_members(active)
-            if physically_on:
-                await self.hass.services.async_call("light", "turn_off", {"entity_id":physically_on}, blocking=True, context=self._context)
-        self.manager.parked.difference_update(self.leaves)
-        self.manager.notify()
+        await self.manager.power_off(self.leaves, self.gid, self.level, self._context)
 
     async def async_turn_off(self, **kwargs):
         async with self.manager.lock:
