@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.3.2 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.3.3 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -58,3 +58,6 @@ In v0.3.1, the sidebar header shows UI v0.3.1 and the group list shows the backe
 
 ## 0.3.2: simpler editor and dimming diagnostics
 New groups start at 1, 10, 25, 50 and 100%. Existing calibration positions are not modified; Default positions explicitly moves existing points while retaining their outputs. Color and Kelvin controls are hidden unless their mode is selected, and capture only updates color for already-selected matching modes. The group setting Only dim active lights defaults on for old and new groups. Turn it off if you intentionally want master dimming to switch on all members. Parent commands use the parent's setting for the entire hierarchy. Use Dimming status on the group list after moving the normal slider to inspect every resolved physical light, its target, and whether it was skipped or sent a command. Physical light commands are now dispatched sequentially with individual error handling and brightness-only fallback if a color command fails. A successful service call is not a hardware acknowledgement. Restart clears diagnostics.
+
+## 0.3.3: switch-based lights
+Light entities with Home Assistant's onoff color mode, including Switch as X / Show as light helpers, can now be members. Raw switch entities are intentionally not listed. Each calibration point has an On/Off checkbox instead of a dimmer; new switch-based members default to On at every point. Between an Off and an On point the output switches at the midpoint (rounded to the integer master range). Runtime, preview and live adjustment use plain light.turn_on/light.turn_off with no brightness or color arguments for these entities. Capture records On as 100% and Off as 0%. Active-only rules still apply: independently off lights remain off; lights turned off by calibration may return on as the master rises. Existing groups are unchanged.

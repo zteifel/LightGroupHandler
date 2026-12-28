@@ -14,6 +14,7 @@ from .const import DOMAIN
 from .curves import percent, validate_group
 from .hierarchy import child_id, resolve, validate_hierarchy
 from .color import color_args, capture_color, colors_for_plan, validate_color
+from .capabilities import is_onoff, is_supported_light, output_for_state
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,8 +57,7 @@ class Manager:
         state = self.hass.states.get(entity_id)
         if state is None or state.state in ("unavailable", "unknown"):
             return allow_missing and not (state and state.attributes.get("entity_id"))
-        modes = set(state.attributes.get("supported_color_modes") or [])
-        return not state.attributes.get("entity_id") and bool(modes - {"onoff", "unknown"})
+        return is_supported_light(state)
 
     async def save(self, payload):
         gid = payload.get("id")
@@ -145,7 +145,9 @@ class Manager:
         # shared bridges, and isolate failures rather than dropping other lights.
         for m, (value, chain) in plan.items():
             state = self.hass.states.get(m)
-            row = {"entity_id":m, "state":state.state if state else "missing", "target":value, "status":""}
+            binary = is_onoff(state)
+            value = output_for_state(state, value)
+            row = {"entity_id":m, "state":state.state if state else "missing", "target":value, "onoff":binary, "status":""}
             rows.append(row)
             if m not in allowed:
                 row["status"] = "Not in selected subset"
@@ -163,6 +165,14 @@ class Manager:
                     if track:
                         self.parked.add(m)
                     row["status"] = "Off by calibration"
+                elif binary:
+                    if not state or state.state != "on":
+                        await self.hass.services.async_call("light", "turn_on", {}, target={"entity_id":m}, blocking=True, context=context)
+                        row["status"] = "On (switch command)"
+                    else:
+                        row["status"] = "On (switch already on)"
+                    if track:
+                        self.parked.discard(m)
                 else:
                     requested_color = (colors or {}).get(m)
                     attrs = color_args(state, requested_color)
@@ -249,7 +259,7 @@ class Manager:
     async def dispatch(self, op, payload, user, context):
         async with self.lock:
             if op == "list":
-                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.2"}
+                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.3"}
             if op == "diagnostics":
                 gid = payload.get("id")
                 if gid not in self.groups:
@@ -262,7 +272,7 @@ class Manager:
                 current = []
                 for member, (value, _) in plan.items():
                     state = self.hass.states.get(member)
-                    current.append({"entity_id":member, "state":state.state if state else "missing", "target":value,
+                    current.append({"entity_id":member, "state":state.state if state else "missing", "target":output_for_state(state, value), "onoff":is_onoff(state),
                                     "eligible":self.eligible(member), "parked":member in self.parked,
                                     "included":self.eligible(member) and (not active_only or member in self.active_members([member]))})
                 return {"master":level, "active_only":active_only, "current":current, "last":self.last_dimming.get(gid)}
@@ -301,10 +311,14 @@ class Manager:
                 gid = child_id(member)
                 if gid is None:
                     color = validate_color(payload.get("color"))
+                    state = self.hass.states.get(member)
+                    value = output_for_state(state, value)
                     if value == 0:
                         await self.hass.services.async_call("light", "turn_off", {"entity_id":member}, blocking=True, context=context)
+                    elif is_onoff(state):
+                        await self.hass.services.async_call("light", "turn_on", {}, target={"entity_id":member}, blocking=True, context=context)
                     else:
-                        data = color_args(self.hass.states.get(member), color)
+                        data = color_args(state, color)
                         if color and not data:
                             raise ValueError(f"{member} does not report support for this color mode")
                         await self.hass.services.async_call("light", "turn_on", {"entity_id":member, "brightness_pct":value, **data}, blocking=True, context=context)
@@ -355,6 +369,9 @@ class Manager:
                     st = self.hass.states.get(m)
                     if st and st.state == "off":
                         values[m] = 0
+                        continue
+                    if st and st.state == "on" and is_onoff(st):
+                        values[m] = 100
                         continue
                     b = st.attributes.get("brightness") if st and st.state == "on" else None
                     if not isinstance(b, (int,float)) or b <= 0:
