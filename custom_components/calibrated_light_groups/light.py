@@ -90,15 +90,15 @@ class CalibratedLight(LightEntity, RestoreEntity):
                     if active:
                         await self._off(active)
                     return
-                if not active:
-                    return  # A dimming command must never wake inactive lights.
+                active_only = group.get("active_only", True)
                 level = max(1, min(100, round(value*100/255)))
-                await self.manager.apply(group, level, context=self._context, track=True)
                 self.level = level
+                # Even an empty active set gets a diagnostic report.
+                await self.manager.apply(group, level, active_only=active_only, context=self._context, track=True, group_id=self.gid)
             elif not active:
                 available = [m for m in self.leaves if self.manager.eligible(m)]
                 wanted = [m for m in self.remembered if m in available] or available
-                await self.manager.apply(group, max(1, self.level), active_only=False, members=wanted, context=self._context, track=True)
+                await self.manager.apply(group, max(1, self.level), active_only=False, members=wanted, context=self._context, track=True, group_id=self.gid)
             self.async_write_ha_state()
 
     async def _off(self, active):

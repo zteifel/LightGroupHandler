@@ -57,3 +57,11 @@ class ColorZeroTests(unittest.TestCase):
         state = types.SimpleNamespace(attributes={"supported_color_modes":["color_temp"],"min_color_temp_kelvin":2700,"max_color_temp_kelvin":5000})
         self.assertEqual(color_args(state,{"mode":"temp","kelvin":2200}),{"color_temp_kelvin":2700})
         self.assertEqual(color_args(state,{"mode":"hs","h":0,"s":100}),{})
+
+    def test_new_defaults_and_legacy_mode(self):
+        from clg_test.curves import distribute
+        self.assertEqual(distribute(5), [1,10,25,50,100])
+        g = self.group()
+        self.assertTrue(validate_group(g)["active_only"])
+        g["active_only"] = False
+        self.assertFalse(validate_group(g)["active_only"])

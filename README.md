@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.3.1 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.3.2 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -13,7 +13,7 @@
 ## Create and calibrate a group
 
 - Select Create light group, give it a name, and choose individual dimmable lights or import the members of an existing light group. Existing groups and scenes are not modified.
-- Choose between 2 and 12 calibration points. Five points (1, 25, 50, 75, 100%) are provided by default. Change their positions to concentrate precision at lower brightness. Added points use the existing interpolation curve; removed points require confirmation.
+- Choose between 2 and 12 calibration points. Five points (1, 10, 25, 50, 100%) are provided by default. Change their positions to concentrate precision at lower brightness. Added points use the existing interpolation curve; removed points require confirmation.
 - Start live editing. The selected calibration point is applied automatically. This captures the physical lights' current state for restoration. Calibration can turn lights on; sliders send throttled commands while dragging.
 - Load a calibration point, adjust each lamp until the room looks balanced, and optionally capture current brightness. Repeat at each point.
 - Use Test dimming to preview the interpolated result. The active-only preview uses the lights that were on at session start.
@@ -55,3 +55,6 @@ If installation fails or a light does not respond, check Settings → System →
 
 ### Color controls missing?
 In v0.3.1, the sidebar header shows UI v0.3.1 and the group list shows the backend version. Open a room containing physical lights (not only child groups), choose Edit and scroll to Live calibration. Color and Kelvin controls are always displayed for physical lights, and unsupported controls are disabled with the device's reported modes listed. Changing the picker or Kelvin activates that mode. Set brightness above zero to see live color changes. If the editor version is old, redownload the integration from the main branch, restart Home Assistant and reload the Companion app frontend. If both versions are correct but a compatible control is disabled, inspect the physical light's supported_color_modes in Developer Tools → States.
+
+## 0.3.2: simpler editor and dimming diagnostics
+New groups start at 1, 10, 25, 50 and 100%. Existing calibration positions are not modified; Default positions explicitly moves existing points while retaining their outputs. Color and Kelvin controls are hidden unless their mode is selected, and capture only updates color for already-selected matching modes. The group setting Only dim active lights defaults on for old and new groups. Turn it off if you intentionally want master dimming to switch on all members. Parent commands use the parent's setting for the entire hierarchy. Use Dimming status on the group list after moving the normal slider to inspect every resolved physical light, its target, and whether it was skipped or sent a command. Physical light commands are now dispatched sequentially with individual error handling and brightness-only fallback if a color command fails. A successful service call is not a hardware acknowledgement. Restart clears diagnostics.

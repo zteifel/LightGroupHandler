@@ -27,6 +27,7 @@ class Manager:
         self.session = None
         self.lock = asyncio.Lock()
         self.parked = set()  # Temporarily off because a calibration curve reached zero.
+        self.last_dimming = {}  # In-memory diagnostic report by group ID.
 
     async def load(self):
         data = await self.store.async_load() or {}
@@ -123,48 +124,72 @@ class Manager:
             if entity.hass and entity.entity_id:
                 entity.async_write_ha_state()
 
-    async def apply(self, group, level, *, active_only=True, members=None, context=None, track=False):
+    async def apply(self, group, level, *, active_only=True, members=None, context=None, track=False, group_id=None):
         plan = resolve(group, self.groups, level)
         colors = colors_for_plan(group, self.groups, level, plan)
-        return await self.send_plan(plan, active_only=active_only, members=members, context=context, colors=colors, track=track)
+        report = {"master":level, "active_only":active_only, "lights":[]}
+        try:
+            return await self.send_plan(plan, active_only=active_only, members=members, context=context, colors=colors, track=track, report=report)
+        finally:
+            if group_id is not None:
+                self.last_dimming[group_id] = report
+                self.notify()
 
-    async def send_plan(self, plan, *, active_only=True, members=None, context=None, colors=None, track=False):
+    async def send_plan(self, plan, *, active_only=True, members=None, context=None, colors=None, track=False, report=None):
         allowed = set(members) if members is not None else set(plan)
-        targets = {}
         active = self.active_members if track else self.on_members
-        for m, (value, _chain) in plan.items():
-            if m not in allowed or not self.eligible(m) or (active_only and m not in active([m])):
+        sent = []
+        errors = []
+        rows = report["lights"] if report is not None else []
+        # Send one physical light at a time: avoid competing service calls on
+        # shared bridges, and isolate failures rather than dropping other lights.
+        for m, (value, chain) in plan.items():
+            state = self.hass.states.get(m)
+            row = {"entity_id":m, "state":state.state if state else "missing", "target":value, "status":""}
+            rows.append(row)
+            if m not in allowed:
+                row["status"] = "Not in selected subset"
                 continue
-            data = color_args(self.hass.states.get(m), (colors or {}).get(m)) if value else {}
-            targets.setdefault((value, tuple(data.items())), []).append(m)
-
-        async def send(key, ids):
-            value, attrs = key
-            if active_only:
-                ids = active(ids)
-            if not ids:
-                return []
-            if value == 0:
-                physically_on = self.on_members(ids)
-                if physically_on:
-                    await self.hass.services.async_call("light", "turn_off", {"entity_id":physically_on}, blocking=True, context=context)
-                if track:
-                    self.parked.update(ids)
-            else:
-                await self.hass.services.async_call("light", "turn_on", {"entity_id":ids, "brightness_pct":value, **dict(attrs)}, blocking=True, context=context)
-                if track:
-                    self.parked.difference_update(ids)
-            return ids
-
-        results = await asyncio.gather(*(send(k, ids) for k, ids in targets.items()), return_exceptions=True)
-        sent = [m for result in results if isinstance(result, list) for m in result]
-        for m in sent:
-            for gid, value in plan[m][1]:
-                entity = self.entities.get(gid)
-                if entity:
-                    entity.level = value
+            if not self.eligible(m):
+                row["status"] = "Skipped: unavailable or unsupported"
+                continue
+            if active_only and m not in active([m]):
+                row["status"] = "Skipped: independently off"
+                continue
+            try:
+                if value == 0:
+                    if m in self.on_members([m]):
+                        await self.hass.services.async_call("light", "turn_off", {}, target={"entity_id":m}, blocking=True, context=context)
+                    if track:
+                        self.parked.add(m)
+                    row["status"] = "Off by calibration"
+                else:
+                    requested_color = (colors or {}).get(m)
+                    attrs = color_args(state, requested_color)
+                    try:
+                        await self.hass.services.async_call("light", "turn_on", {"brightness_pct":value, **attrs}, target={"entity_id":m}, blocking=True, context=context)
+                        row["status"] = "Brightness sent" if not attrs else "Brightness and color sent"
+                        if requested_color and not attrs:
+                            row["status"] += "; color unsupported"
+                    except Exception as color_error:
+                        if not attrs:
+                            raise
+                        # A rejected optional color command must not prevent dimming.
+                        await self.hass.services.async_call("light", "turn_on", {"brightness_pct":value}, target={"entity_id":m}, blocking=True, context=context)
+                        row["status"] = "Brightness sent; color failed: " + str(color_error)
+                        _LOGGER.warning("Color command failed for %s: %s", m, color_error)
+                    if track:
+                        self.parked.discard(m)
+                sent.append(m)
+                for gid, child_level in chain:
+                    entity = self.entities.get(gid)
+                    if entity:
+                        entity.level = child_level
+            except Exception as exc:
+                row["status"] = "Error: " + str(exc)
+                errors.append(f"{m}: {exc}")
+                _LOGGER.warning("Calibrated dimming failed for %s: %s", m, exc)
         self.notify()
-        errors = [str(x) for x in results if isinstance(x, Exception)]
         if errors:
             raise HomeAssistantError("Some light commands failed: " + "; ".join(errors))
         return len(sent)
@@ -224,7 +249,23 @@ class Manager:
     async def dispatch(self, op, payload, user, context):
         async with self.lock:
             if op == "list":
-                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.1"}
+                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.2"}
+            if op == "diagnostics":
+                gid = payload.get("id")
+                if gid not in self.groups:
+                    raise ValueError("Group no longer exists")
+                group = self.groups[gid]
+                entity = self.entities.get(gid)
+                level = entity.level if entity else 50
+                plan = resolve(group, self.groups, level)
+                active_only = group.get("active_only", True)
+                current = []
+                for member, (value, _) in plan.items():
+                    state = self.hass.states.get(member)
+                    current.append({"entity_id":member, "state":state.state if state else "missing", "target":value,
+                                    "eligible":self.eligible(member), "parked":member in self.parked,
+                                    "included":self.eligible(member) and (not active_only or member in self.active_members([member]))})
+                return {"master":level, "active_only":active_only, "current":current, "last":self.last_dimming.get(gid)}
             if op == "save":
                 return await self.save(payload)
             if op == "delete":

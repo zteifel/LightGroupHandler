@@ -6,6 +6,8 @@ from .color import validate_color
 def distribute(count):
     if type(count) is not int or not 2 <= count <= 12:
         raise ValueError("Choose between 2 and 12 calibration points")
+    if count == 5:
+        return [1, 10, 25, 50, 100]
     return [max(1, int(i * 100 / (count - 1) + .5)) for i in range(count)]
 
 
@@ -51,4 +53,7 @@ def validate_group(raw):
         if member not in members or not member.startswith("light.") or not isinstance(values, list) or len(values) != len(points):
             raise ValueError("Color profiles must match physical lights and calibration points")
         colors[member] = [validate_color(v) for v in values]
-    return {"name": name.strip(), "members": members.copy(), "points": points.copy(), "curves": {m: curves[m].copy() for m in members}, "colors": colors}
+    active_only = raw.get("active_only", True)
+    if type(active_only) is not bool:
+        raise ValueError("Invalid dimming mode")
+    return {"name": name.strip(), "members": members.copy(), "points": points.copy(), "curves": {m: curves[m].copy() for m in members}, "colors": colors, "active_only": active_only}
