@@ -286,7 +286,7 @@ class Manager:
     async def dispatch(self, op, payload, user, context):
         async with self.lock:
             if op == "list":
-                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.5"}
+                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.6"}
             if op == "diagnostics":
                 gid = payload.get("id")
                 if gid not in self.groups:

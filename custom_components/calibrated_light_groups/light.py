@@ -24,18 +24,18 @@ class CalibratedLight(LightEntity, RestoreEntity):
         self.manager = manager
         self.gid = gid
         self._attr_unique_id = gid
-        self._attr_name = self.group["name"] + " Calibrated"
+        self._attr_name = self.calibration["name"] + " Calibrated"
         self.level = 50
         self.remembered = []
         self.unlisten = None
 
     @property
-    def group(self):
+    def calibration(self):
         return self.manager.groups.get(self.gid, {"members":[]})
 
     @property
     def leaves(self):
-        return self.manager.leaves(self.group)
+        return self.manager.leaves(self.calibration)
 
     @property
     def is_on(self):
@@ -51,7 +51,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"master_level":self.level, "entity_id": self.leaves, "group_members": self.group["members"], "remembered_lights": self.remembered}
+        return {"master_level":self.level, "entity_id": self.leaves, "group_members": self.calibration["members"], "remembered_lights": self.remembered}
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
@@ -63,7 +63,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
 
     @callback
     def refresh_config(self):
-        self._attr_name = self.group["name"] + " Calibrated"
+        self._attr_name = self.calibration["name"] + " Calibrated"
         if self.unlisten:
             self.unlisten()
         if self.hass and self.entity_id:
@@ -82,7 +82,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
 
     async def async_turn_on(self, **kwargs):
         async with self.manager.lock:
-            group = self.group
+            group = self.calibration
             self.manager.guard(self.leaves)
             active = self.manager.active_members(self.leaves)
             if ATTR_BRIGHTNESS in kwargs:
@@ -111,7 +111,7 @@ class CalibratedLight(LightEntity, RestoreEntity):
             self.remembered = active.copy()
             # Preserve the active subset for each descendant as well.
             from .hierarchy import resolve
-            plan = resolve(self.group, self.manager.groups)
+            plan = resolve(self.calibration, self.manager.groups)
             child_active = {}
             for m in active:
                 for gid, _ in plan[m][1]:

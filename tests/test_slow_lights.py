@@ -230,3 +230,12 @@ async def test_lamp_dimmed_to_zero_comes_back_when_the_level_is_raised(home):
     await home.run("turn_on", "light.room_a_calibrated", brightness_pct=100)
     await home.hass.async_block_till_done()
     assert home.state("light.a1").attributes["brightness"] == 255
+
+
+async def test_entity_leaves_home_assistants_own_group_attribute_alone(home, caplog):
+    entity = home.hass.data[DOMAIN].entities[FLOOR]
+    assert entity.group is None
+    assert "`group` attribute" not in caplog.text
+    attributes = home.state("light.floor_calibrated").attributes
+    assert attributes["entity_id"] == ["light.a1", "light.a2", "light.b1", "light.b2"]
+    assert attributes["group_members"] == ["group:" + ROOM_A, "group:" + ROOM_B]

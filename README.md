@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.3.5 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.3.6 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -69,3 +69,6 @@ Explicit On now targets every available member at the current calibrated master 
 Commands now go to all physical lights of a group at the same time instead of one after another. Each light is sent one command at a time and keeps at most one waiting: while a light is still answering, a newer command for it replaces an older one that has not been sent yet, so a slow light skips to the latest level instead of working through every step. A group command returns after at most half a second. Lights that have not answered by then finish in the background, and a failure after that point is written to the log instead of being returned to the caller. Groups no longer wait for each other, and a group's on/off state counts commands that are still on their way. A light that does not answer within 30 seconds is given up, so later commands still reach it. Dimming status can now also show Waiting for the light and Replaced by a newer command. Live calibration uses the same per-light queues. Calibration curves, settings and entity IDs are unchanged.
 
 The tests that need Home Assistant run with `python -m pytest` and pytest-homeassistant-custom-component. The others still run with `python -m unittest discover -s tests`.
+
+## 0.3.6: Home Assistant 2027.2 compatibility
+The light entity no longer uses the attribute name `group`, which Home Assistant now reserves for its own group support and would have rejected from 2027.2. Nothing else changes: saved groups, calibration curves, entity IDs and state attributes are the same.
