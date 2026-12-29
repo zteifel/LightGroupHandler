@@ -1,6 +1,6 @@
 # LightGroupHandler — Calibrated Light Groups
 
-**v0.3.4 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
+**v0.3.5 development preview.** A custom Home Assistant integration for calibrated brightness control of dimmable light groups. Configure it visually inside the Companion app or browser.
 
 ## Installation
 
@@ -64,3 +64,8 @@ Light entities with Home Assistant's onoff color mode, including Switch as X / S
 
 ## 0.3.4: explicit group power control
 Explicit On now targets every available member at the current calibrated master level by default, even if the group is partly on. Zero calibration outputs remain off. Enable Restore previously active lights on group On in group settings to recover the former subset behavior. Only dim active lights still controls brightness commands independently. Explicit Off sends a separate off command to every available physical member and clears temporary suppression, even for an already-off group. The Dimming status panel now distinguishes On, Off and Dim operations. A brightness-bearing light.turn_on command is still treated as dimming, so a native card that combines power with brightness may follow the slider rule; use plain light.turn_on to explicitly power the group on. Existing calibration points and entity IDs are retained.
+
+## 0.3.5: slow lights no longer hold up a group
+Commands now go to all physical lights of a group at the same time instead of one after another. Each light is sent one command at a time and keeps at most one waiting: while a light is still answering, a newer command for it replaces an older one that has not been sent yet, so a slow light skips to the latest level instead of working through every step. A group command returns after at most half a second. Lights that have not answered by then finish in the background, and a failure after that point is written to the log instead of being returned to the caller. Groups no longer wait for each other, and a group's on/off state counts commands that are still on their way. A light that does not answer within 30 seconds is given up, so later commands still reach it. Dimming status can now also show Waiting for the light and Replaced by a newer command. Live calibration uses the same per-light queues. Calibration curves, settings and entity IDs are unchanged.
+
+The tests that need Home Assistant run with `python -m pytest` and pytest-homeassistant-custom-component. The others still run with `python -m unittest discover -s tests`.

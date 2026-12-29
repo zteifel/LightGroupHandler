@@ -88,23 +88,25 @@ class CalibratedLight(LightEntity, RestoreEntity):
             if ATTR_BRIGHTNESS in kwargs:
                 value = kwargs[ATTR_BRIGHTNESS]
                 if value == 0:
-                    await self._off(active)
-                    return
-                active_only = group.get("active_only", True)
-                level = max(1, min(100, round(value*100/255)))
-                self.level = level
-                # Even an empty active set gets a diagnostic report.
-                await self.manager.apply(group, level, active_only=active_only, context=self._context, track=True, group_id=self.gid)
+                    batch = self._off(active)
+                else:
+                    active_only = group.get("active_only", True)
+                    level = max(1, min(100, round(value*100/255)))
+                    self.level = level
+                    # Even an empty active set gets a diagnostic report.
+                    batch = self.manager.plan(group, level, active_only=active_only, context=self._context, track=True, group_id=self.gid)
             else:
                 available = [m for m in self.leaves if self.manager.eligible(m)]
                 restore = group.get("restore_previous", False)
                 wanted = on_targets(available, self.remembered, active, restore)
                 level = max(1, self.level)
                 self.level = level
-                await self.manager.apply(group, level, active_only=False, members=wanted, context=self._context, track=True, group_id=self.gid, operation="On (restore subset)" if restore else "On (all members)")
+                batch = self.manager.plan(group, level, active_only=False, members=wanted, context=self._context, track=True, group_id=self.gid, operation="On (restore subset)" if restore else "On (all members)")
             self.async_write_ha_state()
+        # The lights answer outside the lock, so other groups are not held up.
+        await batch.finish()
 
-    async def _off(self, active):
+    def _off(self, active):
         if active:
             self.remembered = active.copy()
             # Preserve the active subset for each descendant as well.
@@ -120,9 +122,10 @@ class CalibratedLight(LightEntity, RestoreEntity):
                     entity.remembered = members
                     if entity.hass and entity.entity_id:
                         entity.async_write_ha_state()
-        await self.manager.power_off(self.leaves, self.gid, self.level, self._context)
+        return self.manager.plan_off(self.leaves, self.gid, self.level, self._context)
 
     async def async_turn_off(self, **kwargs):
         async with self.manager.lock:
             self.manager.guard(self.leaves)
-            await self._off(self.manager.active_members(self.leaves))
+            batch = self._off(self.manager.active_members(self.leaves))
+        await batch.finish()

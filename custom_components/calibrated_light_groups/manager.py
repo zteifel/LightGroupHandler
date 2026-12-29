@@ -15,6 +15,7 @@ from .curves import percent, validate_group
 from .hierarchy import child_id, resolve, validate_hierarchy
 from .color import color_args, capture_color, colors_for_plan, validate_color
 from .capabilities import is_onoff, is_supported_light, output_for_state
+from .sender import Batch, Sender
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,7 +27,9 @@ class Manager:
         self.entities = {}
         self.add_entities = None
         self.session = None
+        # Held while a command is planned, never while lights are answering.
         self.lock = asyncio.Lock()
+        self.sender = Sender(hass, lambda _member: self.notify())
         self.parked = set()  # Temporarily off because a calibration curve reached zero.
         self.last_dimming = {}  # In-memory diagnostic report by group ID.
 
@@ -105,8 +108,16 @@ class Manager:
                 await entity.async_remove()
         self.groups = updated
 
+    def lit(self, member):
+        """On, counting a command that is still on its way to the light."""
+        intent = self.sender.intent(member)
+        if intent is not None:
+            return intent
+        state = self.hass.states.get(member)
+        return bool(state and state.state == "on")
+
     def on_members(self, members):
-        return [m for m in members if (s := self.hass.states.get(m)) and s.state == "on" and self.eligible(m)]
+        return [m for m in members if self.lit(m) and self.eligible(m)]
 
     def active_members(self, members):
         return [m for m in members if self.eligible(m) and (m in self.parked or m in self.on_members([m]))]
@@ -116,6 +127,8 @@ class Manager:
         old, new = event.data.get("old_state"), event.data.get("new_state")
         if self.session and member in self.session["members"]:
             return
+        if self.sender.busy(member):
+            return  # Our own commands; they have set the suppression already.
         if new and new.state == "on" and (not old or old.state != "on"):
             self.parked.discard(member)
 
@@ -124,25 +137,25 @@ class Manager:
             if entity.hass and entity.entity_id:
                 entity.async_write_ha_state()
 
-    async def apply(self, group, level, *, active_only=True, members=None, context=None, track=False, group_id=None, operation="Dim"):
+    def plan(self, group, level, *, active_only=True, members=None, context=None, track=False, group_id=None, operation="Dim"):
+        """Hand one group command to the lights; return its Batch without waiting."""
         plan = resolve(group, self.groups, level)
         colors = colors_for_plan(group, self.groups, level, plan)
         report = {"master":level, "active_only":active_only, "operation":operation, "lights":[]}
-        try:
-            return await self.send_plan(plan, active_only=active_only, members=members, context=context, colors=colors, track=track, report=report)
-        finally:
-            if group_id is not None:
-                self.last_dimming[group_id] = report
-                self.notify()
+        if group_id is not None:
+            self.last_dimming[group_id] = report
+        return self.plan_lights(plan, active_only=active_only, members=members, context=context, colors=colors, track=track, report=report)
 
-    async def send_plan(self, plan, *, active_only=True, members=None, context=None, colors=None, track=False, report=None):
+    async def apply(self, group, level, **options):
+        return await self.plan(group, level, **options).finish()
+
+    def plan_lights(self, plan, *, active_only=True, members=None, context=None, colors=None, track=False, report=None):
         allowed = set(members) if members is not None else set(plan)
         active = self.active_members if track else self.on_members
-        sent = []
-        errors = []
         rows = report["lights"] if report is not None else []
-        # Send one physical light at a time: avoid competing service calls on
-        # shared bridges, and isolate failures rather than dropping other lights.
+        batch = Batch(self.notify)
+        # Every physical light has its own command queue, so a slow or failing
+        # light neither delays nor drops the commands for the others.
         for m, (value, chain) in plan.items():
             state = self.hass.states.get(m)
             binary = is_onoff(state)
@@ -158,81 +171,62 @@ class Manager:
             if active_only and m not in active([m]):
                 row["status"] = "Skipped: independently off"
                 continue
-            try:
-                if value == 0:
-                    if m in self.on_members([m]):
-                        await self.hass.services.async_call("light", "turn_off", {}, target={"entity_id":m}, blocking=True, context=context)
-                    if track:
-                        self.parked.add(m)
-                    row["status"] = "Off by calibration"
-                elif binary:
-                    if not state or state.state != "on":
-                        await self.hass.services.async_call("light", "turn_on", {}, target={"entity_id":m}, blocking=True, context=context)
-                        row["status"] = "On (switch command)"
-                    else:
-                        row["status"] = "On (switch already on)"
-                    if track:
-                        self.parked.discard(m)
+            if value == 0:
+                if self.lit(m):
+                    batch.add(m, row, self.sender.submit(m, "turn_off", context=context, status="Off by calibration"))
                 else:
+                    row["status"] = "Off by calibration"
+                if track:
+                    self.parked.add(m)
+            else:
+                if not binary:
                     requested_color = (colors or {}).get(m)
                     attrs = color_args(state, requested_color)
-                    try:
-                        await self.hass.services.async_call("light", "turn_on", {"brightness_pct":value, **attrs}, target={"entity_id":m}, blocking=True, context=context)
-                        row["status"] = "Brightness sent" if not attrs else "Brightness and color sent"
-                        if requested_color and not attrs:
-                            row["status"] += "; color unsupported"
-                    except Exception as color_error:
-                        if not attrs:
-                            raise
-                        # A rejected optional color command must not prevent dimming.
-                        await self.hass.services.async_call("light", "turn_on", {"brightness_pct":value}, target={"entity_id":m}, blocking=True, context=context)
-                        row["status"] = "Brightness sent; color failed: " + str(color_error)
-                        _LOGGER.warning("Color command failed for %s: %s", m, color_error)
-                    if track:
-                        self.parked.discard(m)
-                sent.append(m)
-                for gid, child_level in chain:
-                    entity = self.entities.get(gid)
-                    if entity:
-                        entity.level = child_level
-            except Exception as exc:
-                row["status"] = "Error: " + str(exc)
-                errors.append(f"{m}: {exc}")
-                _LOGGER.warning("Calibrated dimming failed for %s: %s", m, exc)
+                    status = "Brightness sent" if not attrs else "Brightness and color sent"
+                    if requested_color and not attrs:
+                        status += "; color unsupported"
+                    batch.add(m, row, self.sender.submit(m, "turn_on", {"brightness_pct":value, **attrs}, context=context, status=status,
+                                                         fallback={"brightness_pct":value} if attrs else None))
+                elif not self.lit(m):
+                    batch.add(m, row, self.sender.submit(m, "turn_on", context=context, status="On (switch command)"))
+                else:
+                    row["status"] = "On (switch already on)"
+                if track:
+                    self.parked.discard(m)
+            for gid, child_level in chain:
+                entity = self.entities.get(gid)
+                if entity:
+                    entity.level = child_level
         self.notify()
-        if errors:
-            raise HomeAssistantError("Some light commands failed: " + "; ".join(errors))
-        return len(sent)
+        return batch
 
-    async def power_off(self, members, group_id, level, context=None):
+    async def send_plan(self, plan, **options):
+        return await self.plan_lights(plan, **options).finish()
+
+    def plan_off(self, members, group_id, level, context=None):
         """Explicit Off addresses every eligible leaf, regardless of remembered subset."""
         rows = []
-        errors = []
-        try:
-            for member in members:
-                state = self.hass.states.get(member)
-                row = {"entity_id":member, "state":state.state if state else "missing",
-                       "target":0, "onoff":is_onoff(state), "status":""}
-                rows.append(row)
-                if not self.eligible(member):
-                    row["status"] = "Skipped: unavailable or unsupported"
-                    # Explicit Off cancels suppression even for unavailable members.
-                    self.parked.discard(member)
-                    continue
-                try:
-                    await self.hass.services.async_call("light", "turn_off", {}, target={"entity_id":member}, blocking=True, context=context)
-                    row["status"] = "Off command sent"
-                except Exception as exc:
-                    row["status"] = "Error: " + str(exc)
-                    errors.append(f"{member}: {exc}")
-                    _LOGGER.warning("Group off failed for %s: %s", member, exc)
-                finally:
-                    self.parked.discard(member)
-        finally:
-            self.last_dimming[group_id] = {"master":level, "active_only":False, "operation":"Off (all members)", "lights":rows}
-            self.notify()
-        if errors:
-            raise HomeAssistantError("Some off commands failed: " + "; ".join(errors))
+        batch = Batch(self.notify, "Some off commands failed: ")
+        for member in members:
+            state = self.hass.states.get(member)
+            row = {"entity_id":member, "state":state.state if state else "missing",
+                   "target":0, "onoff":is_onoff(state), "status":""}
+            rows.append(row)
+            # Explicit Off cancels suppression even for unavailable members.
+            self.parked.discard(member)
+            if not self.eligible(member):
+                row["status"] = "Skipped: unavailable or unsupported"
+                continue
+            batch.add(member, row, self.sender.submit(member, "turn_off", context=context, status="Off command sent"))
+        self.last_dimming[group_id] = {"master":level, "active_only":False, "operation":"Off (all members)", "lights":rows}
+        self.notify()
+        return batch
+
+    async def send(self, member, service, data=None, context=None):
+        """One command for one light, waiting for its outcome."""
+        _status, error = await self.sender.submit(member, service, data, context=context)
+        if error:
+            raise HomeAssistantError(error)
 
     def guard(self, members):
         if self.session and set(members).intersection(self.session["members"]):
@@ -265,6 +259,8 @@ class Manager:
             s["timer"]()
         if restore:
             try:
+                # Let commands still on their way land before restoring over them.
+                await self.sender.drain(s["members"])
                 await async_reproduce_state(self.hass, s["snapshot"], context=context)
             finally:
                 self.parked.difference_update(s["members"])
@@ -285,11 +281,12 @@ class Manager:
     async def close(self):
         async with self.lock:
             await self.end_session(True)
+        self.sender.close()
 
     async def dispatch(self, op, payload, user, context):
         async with self.lock:
             if op == "list":
-                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.4"}
+                return {"groups":self.list_groups(), "live_busy":self.session is not None, "version":"0.3.5"}
             if op == "diagnostics":
                 gid = payload.get("id")
                 if gid not in self.groups:
@@ -344,14 +341,14 @@ class Manager:
                     state = self.hass.states.get(member)
                     value = output_for_state(state, value)
                     if value == 0:
-                        await self.hass.services.async_call("light", "turn_off", {"entity_id":member}, blocking=True, context=context)
+                        await self.send(member, "turn_off", context=context)
                     elif is_onoff(state):
-                        await self.hass.services.async_call("light", "turn_on", {}, target={"entity_id":member}, blocking=True, context=context)
+                        await self.send(member, "turn_on", context=context)
                     else:
                         data = color_args(state, color)
                         if color and not data:
                             raise ValueError(f"{member} does not report support for this color mode")
-                        await self.hass.services.async_call("light", "turn_on", {"entity_id":member, "brightness_pct":value, **data}, blocking=True, context=context)
+                        await self.send(member, "turn_on", {"brightness_pct":value, **data}, context)
                 else:
                     child = self.groups[gid]
                     leaf_plan = resolve(child, self.groups, value, (gid,))
@@ -377,7 +374,7 @@ class Manager:
                     # Test the original active set even after calibrating all lamps.
                     original_off = [st.entity_id for st in s["snapshot"] if st.state == "off" and st.entity_id in self.on_members(s["members"])]
                     if original_off:
-                        await self.hass.services.async_call("light", "turn_off", {"entity_id":original_off}, blocking=True, context=context)
+                        await asyncio.gather(*(self.send(m, "turn_off", context=context) for m in original_off))
                     original_on = [st.entity_id for st in s["snapshot"] if st.state == "on"]
                     count = await self.apply(group, level, active_only=False, members=original_on, context=context)
                 else:

@@ -22,7 +22,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, frontend_url_path=PANEL, webcomponent_name=PANEL,
         sidebar_title="Calibrated Lights", sidebar_icon="mdi:lightbulb-group",
-        module_url=f"/{PANEL}-assets/editor.js?v=0.3.4", require_admin=True)
+        module_url=f"/{PANEL}-assets/editor.js?v=0.3.5", require_admin=True)
     return True
 
 async def async_unload_entry(hass, entry):
